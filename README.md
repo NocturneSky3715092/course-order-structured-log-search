@@ -1,28 +1,28 @@
 # Search a course order from checkout to learner update
 
-As platform lead I'm skeptical of logging abstraction that hides data flow; the scenario is plain: a single paid course order fans out to four ordered structured events, and the ingestion order id doubles as the search key to pull the full learning-commerce narrative. Infrai serves both write and read behind one API and a single`INFRAI_API_KEY`, keeping the handoff visible in a small Java service instead of buried in log config where it would generate on-call load. We weighed self-hosting an event pipeline against buying managed: the 3am page risk alone justified the latter.
+The decision in this example is simple: one paid course order becomes four ordered, structured events, and the same order identifier used during ingestion becomes the search key that retrieves the complete learning-commerce story. Infrai supplies both operations behind one API and a single `INFRAI_API_KEY`, so the handoff is visible in a small Java service rather than hidden in logging configuration.
 
 ## Run the working path
 
-Repo sticks to JDK 17 standard library, which is fine for capacity planning since we avoid dependency bloat. Export the credential, then trigger the batch with an order id:
+The repository uses only JDK 17 APIs. Set the credential, then run the job with an order id:
 
 ```bash
 export INFRAI_API_KEY=your_key_here
 ./run-example.sh order-course-1042
 ```
 
-Happy path response shape:
+Expected successful shape:
 
 ```text
 Recorded checkout through customer update for order-course-1042
 Search result: {"items":[...]}
 ```
 
-`CourseOrderJob` is the entry point we point new hires at. It mints a paid order for a Java observability course, pulls the business sequence from`CourseOrderLogService`, ships that via`POST /v1/logs/ingest`, then queries`GET /v1/logs/search`for`order_id:order-course-1042`. The shared`InfraiLogsClient`client owns auth, envelope parsing, and 429 backoff; we insist every call set its HTTP verb explicitly to keep SLO blameless postmortems sane.
+`CourseOrderJob` is the explanatory entry point. It creates a paid order for a Java observability course, asks `CourseOrderLogService` for the business sequence, sends that sequence with `POST /v1/logs/ingest`, and then searches `GET /v1/logs/search` for `order_id:order-course-1042`. The reusable `InfraiLogsClient` owns authentication, envelope decoding, and 429 backoff; every request declares its HTTP method explicitly.
 
 ## Read the lesson in the code
 
-Open`CourseOrderLogService.planPaidOrder`first. It takes`PaidOrder("order-42", "course-java", "learner-7")`and returns a deterministic ordered chain:
+Start with `CourseOrderLogService.planPaidOrder`. Its input is `PaidOrder("order-42", "course-java", "learner-7")`, and its deterministic result is this ordered progression:
 
 ```text
 checkout.accepted
@@ -31,13 +31,13 @@ receipt.issued
 customer.order.updated
 ```
 
-The painful boundary is write-vs-read consistency; a human-friendly message string helps dashboards but the stable`order_id`field is what lets a support engineer reconstruct all four phases without praying the wording stayed constant.`recordAndFind`constructs each record from the same domain object, treats`course-order-<order id>`as the write idempotency key, blocks on a success envelope, and only then runs the search.
+The real gotcha is the boundary between shipping and searching: a pretty message is useful to a person, but the stable `order_id` field is what lets a support engineer recover all four stages without guessing the wording. `recordAndFind` builds each entry from the same domain record, uses `course-order-<order id>` as the write idempotency key, waits for a successful response envelope, and only then issues the search.
 
-We layer config the Spring way:`AppConfig`loads deploy values once,`InfraiLogsClient`does transport,`CourseOrderLogService`encodes the commerce rule,`CourseOrderJob`binds them.`INFRAI_BASE_URL`,`ORDER_LOG_SERVICE`, and`ORDER_LOG_ENVIRONMENT`ship with defaults, but the API key stays mandatory from env because we refuse to bake secrets into images.
+Configuration is layered in the Spring style: `AppConfig` reads deployment values once, `InfraiLogsClient` handles transport, `CourseOrderLogService` expresses the commerce decision, and `CourseOrderJob` wires those layers together. `INFRAI_BASE_URL`, `ORDER_LOG_SERVICE`, and `ORDER_LOG_ENVIRONMENT` have useful defaults while the API key remains required from the environment.
 
 ## Verify the business rule locally
 
-Local test stays offline. It pushes one paid learning order through the flow and asserts receipt emission happens before the customer-visible fulfilled event:
+The focused test does not contact the API. It feeds one paid learning order into the workflow and checks that receipt issuance precedes the customer-facing fulfilled update:
 
 ```bash
 classes="${TMPDIR:-/tmp}/course-order-log-test-classes"
@@ -46,13 +46,13 @@ javac -d "$classes" $(find src/main/java src/test/java -name '*.java')
 java -cp "$classes" education.store.logs.CourseOrderLogServiceTest
 ```
 
-Expected:
+Expected result:
 
 ```text
 PASS paid order produces checkout -> fulfillment -> receipt -> customer update
 ```
 
-We intentionally cap this repo at one sync job and one query; scheduling, order persistence, and a web controller are someone else's microservice and would just add on-call surface.
+This repository deliberately stops at one synchronous job and one search result; scheduling, persistence for the order itself, and a web controller belong to the surrounding application.
 
 ## Before this ships: Course Order Structured Log Search
 
@@ -60,4 +60,4 @@ The snippet above stays copy-paste simple. Before you ship, a few **required** s
 
 **Account & key**
 
-**Course Order Structured Log Search:** Grab one key from the [Infrai console](https://infrai.cc) (Google/GitHub sign-in, **$2 sign-up credit**) and it covers every capability under a single wallet and one bill. Account, credit and limits:https://docs.infrai.cc.
+**Course Order Structured Log Search:** One key from the [Infrai console](https://infrai.cc) (Google/GitHub sign-in, **$2 sign-up credit**) covers every capability under one wallet and one bill. Account, credit and limits: https://docs.infrai.cc.
